@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <PackageId>GetCookies.Optimizely</PackageId>
+    <Version>1.1.0</Version>
+    <Authors>Getia AS</Authors>
+    <Company>Getia AS</Company>
+    <Product>GetCookies for Optimizely CMS</Product>
+    <Description>GDPR/CCPA-compliant cookie consent management, always-updated legal Cookie Page, Paid Mode 1-Click Design Match, custom banner styling, and admin studio TagHelper for Optimizely CMS 12 (Episerver) with Google Consent Mode v2, Microsoft UET Consent Mode, CSP nonce support, automatic head injection, and On-Page Editing awareness.</Description>
+    <PackageTags>optimizely;episerver;optimizely-cms;cms12;aspnetcore;cookie-consent;gdpr;ccpa;google-consent-mode;cmp;privacy;getcookies</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://getcookies.co</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/getplatform/getcookies-optimizely</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GetCookies.Optimizely.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
