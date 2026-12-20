@@ -1,14 +1,9 @@
-using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 
 namespace GetCookies.Optimizely;
 
@@ -45,24 +40,6 @@ public interface IGetCookiesOptimizelyClient
         string? layout = null,
         string? columns = null,
         bool? includeStyles = null,
-        CancellationToken cancellationToken = default);
-
-    Task<GetCookiesPluginStatus?> GetPluginStatusAsync(
-        string? language = null,
-        CancellationToken cancellationToken = default);
-
-    Task<GetCookiesMatchStyleResult> MatchSiteStyleAsync(
-        string? siteUrl = null,
-        bool apply = true,
-        string paletteSource = "page",
-        CancellationToken cancellationToken = default);
-
-    Task<GetCookiesAppearanceUpdateResult> UpdateAppearanceAsync(
-        GetCookiesAppearanceUpdate request,
-        CancellationToken cancellationToken = default);
-
-    Task<GetCookiesDeclarationSettingsResult> UpdateDeclarationSettingsAsync(
-        GetCookiesDeclarationSettingsUpdate request,
         CancellationToken cancellationToken = default);
 }
 
@@ -116,15 +93,13 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        PropertyNameCaseInsensitive = true
     };
 
     private readonly HttpClient _httpClient;
     private readonly IMemoryCache _cache;
     private readonly IOptions<GetCookiesOptimizelyOptions> _options;
     private readonly ILogger<GetCookiesOptimizelyClient> _logger;
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _cacheTokens = new(StringComparer.OrdinalIgnoreCase);
 
     public GetCookiesOptimizelyClient(
         HttpClient httpClient,
@@ -211,7 +186,7 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
                     "GetCookies returned 403 Forbidden for domain {DomainId}. Live Cookie Declaration is a paid Starter+ feature.",
                     opts.DomainId);
 
-                CacheIfEnabled(cacheKey, new CachedJsonResult(null), opts.DeclarationCacheMinutes, opts.DomainId);
+                CacheIfEnabled(cacheKey, new CachedJsonResult(null), opts.DeclarationCacheMinutes);
                 return null;
             }
 
@@ -231,7 +206,7 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
             }
 
             declaration = ApplyCategoryGroupingFallback(declaration);
-            CacheIfEnabled(cacheKey, new CachedJsonResult(declaration), opts.DeclarationCacheMinutes, opts.DomainId);
+            CacheIfEnabled(cacheKey, new CachedJsonResult(declaration), opts.DeclarationCacheMinutes);
             return declaration;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -293,7 +268,7 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
                     opts.DomainId);
 
                 var forbiddenResult = new CachedHtmlResult(null, IsForbidden: true);
-                CacheIfEnabled(cacheKey, forbiddenResult, opts.DeclarationCacheMinutes, opts.DomainId);
+                CacheIfEnabled(cacheKey, forbiddenResult, opts.DeclarationCacheMinutes);
                 return forbiddenResult;
             }
 
@@ -308,7 +283,7 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
 
             var html = await response.Content.ReadAsStringAsync(cancellationToken);
             var successResult = new CachedHtmlResult(html, IsForbidden: false);
-            CacheIfEnabled(cacheKey, successResult, opts.DeclarationCacheMinutes, opts.DomainId);
+            CacheIfEnabled(cacheKey, successResult, opts.DeclarationCacheMinutes);
             return successResult;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -322,242 +297,15 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
         }
     }
 
-    /// <inheritdoc />
-    public async Task<GetCookiesPluginStatus?> GetPluginStatusAsync(
-        string? language = null,
-        CancellationToken cancellationToken = default)
-    {
-        var opts = _options.Value;
-        if (string.IsNullOrWhiteSpace(opts.DomainId))
-        {
-            return null;
-        }
-
-        var domainId = opts.DomainId.Trim();
-        var lang = OptimizelyContextDetector.ResolveLanguage(language, opts);
-        var baseUrl = string.IsNullOrWhiteSpace(opts.ApiUrl) ? DefaultApiUrl : opts.ApiUrl.Trim().TrimEnd('/');
-        var requestUri = $"{baseUrl}/api/v1/plugin/domains/{Uri.EscapeDataString(domainId)}/status?language={Uri.EscapeDataString(lang)}";
-
-        try
-        {
-            using var request = CreatePluginRequest(HttpMethod.Get, requestUri, opts);
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("GetCookies plugin status request failed with HTTP {StatusCode}.", (int)response.StatusCode);
-                return null;
-            }
-
-            return await response.Content.ReadFromJsonAsync<GetCookiesPluginStatus>(JsonOptions, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error fetching GetCookies plugin status for domain {DomainId}.", domainId);
-            return null;
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<GetCookiesMatchStyleResult> MatchSiteStyleAsync(
-        string? siteUrl = null,
-        bool apply = true,
-        string paletteSource = "page",
-        CancellationToken cancellationToken = default)
-    {
-        var opts = _options.Value;
-        if (string.IsNullOrWhiteSpace(opts.DomainId))
-        {
-            return new GetCookiesMatchStyleResult { Success = false, StatusCode = 400, Error = "DomainId is not configured." };
-        }
-
-        var domainId = opts.DomainId.Trim();
-        var baseUrl = string.IsNullOrWhiteSpace(opts.ApiUrl) ? DefaultApiUrl : opts.ApiUrl.Trim().TrimEnd('/');
-        var requestUri = $"{baseUrl}/api/v1/plugin/domains/{Uri.EscapeDataString(domainId)}/match-style";
-        var payload = new
-        {
-            url = string.IsNullOrWhiteSpace(siteUrl) ? null : siteUrl.Trim(),
-            palette_source = string.Equals(paletteSource, "logo", StringComparison.OrdinalIgnoreCase) ? "logo" : "page",
-            apply
-        };
-
-        try
-        {
-            using var request = CreatePluginRequest(HttpMethod.Post, requestUri, opts, payload);
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                return new GetCookiesMatchStyleResult
-                {
-                    Success = false,
-                    StatusCode = (int)response.StatusCode,
-                    Error = await ReadErrorDetailAsync(response, cancellationToken)
-                };
-            }
-
-            var parsed = await response.Content.ReadFromJsonAsync<GetCookiesMatchStyleResult>(JsonOptions, cancellationToken);
-            return (parsed ?? new GetCookiesMatchStyleResult()) with { Success = true, StatusCode = (int)response.StatusCode };
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error matching site style for domain {DomainId}.", domainId);
-            return new GetCookiesMatchStyleResult { Success = false, StatusCode = 502, Error = ex.Message };
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<GetCookiesAppearanceUpdateResult> UpdateAppearanceAsync(
-        GetCookiesAppearanceUpdate requestBody,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(requestBody);
-
-        var opts = _options.Value;
-        if (string.IsNullOrWhiteSpace(opts.DomainId))
-        {
-            return new GetCookiesAppearanceUpdateResult { Success = false, StatusCode = 400, Error = "DomainId is not configured." };
-        }
-
-        var domainId = opts.DomainId.Trim();
-        var baseUrl = string.IsNullOrWhiteSpace(opts.ApiUrl) ? DefaultApiUrl : opts.ApiUrl.Trim().TrimEnd('/');
-        var requestUri = $"{baseUrl}/api/v1/plugin/domains/{Uri.EscapeDataString(domainId)}/appearance";
-
-        try
-        {
-            using var request = CreatePluginRequest(HttpMethod.Patch, requestUri, opts, requestBody);
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                return new GetCookiesAppearanceUpdateResult
-                {
-                    Success = false,
-                    StatusCode = (int)response.StatusCode,
-                    Error = await ReadErrorDetailAsync(response, cancellationToken)
-                };
-            }
-
-            var parsed = await response.Content.ReadFromJsonAsync<GetCookiesAppearanceUpdateResult>(JsonOptions, cancellationToken);
-            return (parsed ?? new GetCookiesAppearanceUpdateResult()) with { Success = true, StatusCode = (int)response.StatusCode };
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error updating banner appearance for domain {DomainId}.", domainId);
-            return new GetCookiesAppearanceUpdateResult { Success = false, StatusCode = 502, Error = ex.Message };
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<GetCookiesDeclarationSettingsResult> UpdateDeclarationSettingsAsync(
-        GetCookiesDeclarationSettingsUpdate requestBody,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(requestBody);
-
-        var opts = _options.Value;
-        if (string.IsNullOrWhiteSpace(opts.DomainId))
-        {
-            return new GetCookiesDeclarationSettingsResult { Success = false, StatusCode = 400, Error = "DomainId is not configured." };
-        }
-
-        var domainId = opts.DomainId.Trim();
-        var baseUrl = string.IsNullOrWhiteSpace(opts.ApiUrl) ? DefaultApiUrl : opts.ApiUrl.Trim().TrimEnd('/');
-        var requestUri = $"{baseUrl}/api/v1/plugin/domains/{Uri.EscapeDataString(domainId)}/declaration";
-
-        try
-        {
-            using var request = CreatePluginRequest(HttpMethod.Put, requestUri, opts, requestBody);
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                return new GetCookiesDeclarationSettingsResult
-                {
-                    Success = false,
-                    StatusCode = (int)response.StatusCode,
-                    Error = await ReadErrorDetailAsync(response, cancellationToken)
-                };
-            }
-
-            var parsed = await response.Content.ReadFromJsonAsync<GetCookiesDeclarationSettingsResult>(JsonOptions, cancellationToken);
-            InvalidateDomainCache(domainId);
-            return (parsed ?? new GetCookiesDeclarationSettingsResult()) with { Success = true, StatusCode = (int)response.StatusCode };
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error updating declaration settings for domain {DomainId}.", domainId);
-            return new GetCookiesDeclarationSettingsResult { Success = false, StatusCode = 502, Error = ex.Message };
-        }
-    }
-
     private static HttpRequestMessage CreateRequest(string requestUri, GetCookiesOptimizelyOptions opts)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
-        var token = opts.ResolveApiToken();
-        if (!string.IsNullOrWhiteSpace(token))
+        if (!string.IsNullOrWhiteSpace(opts.ApiKey))
         {
-            request.Headers.TryAddWithoutValidation("X-API-Key", token);
+            request.Headers.TryAddWithoutValidation("X-API-Key", opts.ApiKey.Trim());
         }
 
         return request;
-    }
-
-    private static HttpRequestMessage CreatePluginRequest(
-        HttpMethod method,
-        string requestUri,
-        GetCookiesOptimizelyOptions opts,
-        object? jsonBody = null)
-    {
-        var request = new HttpRequestMessage(method, requestUri);
-        var token = opts.ResolveApiToken();
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.Headers.TryAddWithoutValidation("X-API-Key", token);
-        }
-
-        if (jsonBody is not null)
-        {
-            var json = JsonSerializer.Serialize(jsonBody, JsonOptions);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        }
-
-        return request;
-    }
-
-    private static async Task<string> ReadErrorDetailAsync(HttpResponseMessage response, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var raw = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(raw))
-            {
-                using var doc = JsonDocument.Parse(raw);
-                if (doc.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String)
-                {
-                    return detail.GetString() ?? $"HTTP {(int)response.StatusCode}";
-                }
-            }
-        }
-        catch
-        {
-            // Ignore malformed error body
-        }
-
-        return $"Request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).";
     }
 
     private static CookieDeclaration ApplyCategoryGroupingFallback(CookieDeclaration declaration)
@@ -591,58 +339,11 @@ public sealed class GetCookiesOptimizelyClient : IGetCookiesOptimizelyClient
         };
     }
 
-    private void CacheIfEnabled<T>(string key, T value, int cacheMinutes, string? domainId = null)
+    private void CacheIfEnabled<T>(string key, T value, int cacheMinutes)
     {
-        if (cacheMinutes <= 0)
+        if (cacheMinutes > 0)
         {
-            return;
-        }
-
-        var entryOptions = new MemoryCacheEntryOptions
-        {
-            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(cacheMinutes)
-        };
-        if (!string.IsNullOrWhiteSpace(domainId))
-        {
-            entryOptions.AddExpirationToken(GetCacheToken(domainId));
-        }
-        _cache.Set(key, value, entryOptions);
-    }
-
-    private IChangeToken GetCacheToken(string domainId)
-    {
-        var key = domainId.Trim().ToLowerInvariant();
-        var cts = _cacheTokens.GetOrAdd(key, _ => new CancellationTokenSource());
-        if (cts.IsCancellationRequested)
-        {
-            var fresh = new CancellationTokenSource();
-            if (_cacheTokens.TryUpdate(key, fresh, cts))
-            {
-                cts.Dispose();
-                cts = fresh;
-            }
-            else
-            {
-                fresh.Dispose();
-                cts = _cacheTokens.GetOrAdd(key, _ => new CancellationTokenSource());
-            }
-        }
-        return new CancellationChangeToken(cts.Token);
-    }
-
-    private void InvalidateDomainCache(string domainId)
-    {
-        var key = domainId.Trim().ToLowerInvariant();
-        if (_cacheTokens.TryRemove(key, out var cts))
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            finally
-            {
-                cts.Dispose();
-            }
+            _cache.Set(key, value, TimeSpan.FromMinutes(cacheMinutes));
         }
     }
 

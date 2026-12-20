@@ -101,21 +101,6 @@ Add a footer or policy-page button that reopens the GetCookies consent preferenc
 <getcookies-preferences-button label="Cookie settings" class="btn btn-link" />
 ```
 
-## Paid Mode Admin Studio (`<getcookies-admin-studio />`)
-
-Drop the self-contained Admin Studio TagHelper into an authenticated Optimizely CMS admin view (never on public pages):
-
-```cshtml
-<getcookies-admin-studio />
-<!-- or <getcookies-optimizely-studio /> -->
-```
-
-- **1-Click Connect**: Captures `DomainId` and `PluginToken` (`gcpat_...`) automatically.
-- **1-Click "Match My Site's Design"** (`MatchSiteStyleAsync`): Extracts your site's palette, font, and corner radius and applies them to your live banner (Paid Mode).
-- **Custom Banner Styling** (`UpdateAppearanceAsync`): Customize colors, layout (`box|banner|bar`), position, and border radius directly inside Optimizely (Paid Mode).
-- **Always-Updated Cookie Page & Visibility Controls** (`UpdateDeclarationSettingsAsync`): Choose which detected cookies appear in `<getcookies-declaration />` and automatically invalidate `IMemoryCache`.
-- **Free / Unconnected Mode**: Displays a locked **Paid Mode Preview** with detected cookies and an **"Activate Paid Mode on GetCookies.co →"** CTA.
-
 ## CSP Nonce Support
 
 If your Optimizely site enforces a strict Content Security Policy, store the per-request script nonce in `HttpContext.Items["CspNonce"]` (or `"csp-nonce"` / `"ScriptNonce"`, or configure `CspNonceHttpContextItemKey`). The TagHelpers and `<head>` component will automatically attach `nonce="..."` to rendered `<script>` tags.

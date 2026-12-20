@@ -17,15 +17,6 @@ public sealed class GetCookiesOptimizelyOptions
     public string ApiKey { get; set; } = string.Empty;
 
     /// <summary>
-    /// GetCookies Plugin API token (<c>gcpat_...</c> or <c>olc_...</c>).
-    /// When set, takes precedence over <see cref="ApiKey"/> on plugin management calls.
-    /// </summary>
-    public string PluginToken { get; set; } = string.Empty;
-
-    internal string ResolveApiToken()
-        => !string.IsNullOrWhiteSpace(PluginToken) ? PluginToken.Trim() : ApiKey.Trim();
-
-    /// <summary>
     /// Base URL for the GetCookies API.
     /// </summary>
     public string ApiUrl { get; set; } = "https://api.getcookies.co";
